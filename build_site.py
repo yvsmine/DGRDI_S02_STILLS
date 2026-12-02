@@ -35,11 +35,20 @@ EPISODES = [
 ]
 RANGES = {ep: (a, b) for ep, a, b in EPISODES}
 
+# Séquences à ranger dans un dossier à part : numéro -> nom du dossier
+SPECIAL_SEQ = {0: "TEASER", 1000: "SAMIRA"}
+# Ordre d'affichage des dossiers spéciaux sur l'accueil
+SPECIAL_ORDER = ["TEASER", "SAMIRA", "SANS_CLAP"]
+
 def natural(s):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 def folder_key(name):
-    return (1 if name.upper().startswith("SANS") else 0, natural(name))
+    return natural(name)
+
+def special_key(name):
+    i = SPECIAL_ORDER.index(name) if name in SPECIAL_ORDER else len(SPECIAL_ORDER)
+    return (i, natural(name))
 
 def label(name):
     return html.escape(name.replace("_", " "))
@@ -47,10 +56,21 @@ def label(name):
 def short(name):
     if name.upper().startswith("SEQ_"):
         return html.escape(name[4:])
-    return html.escape("".join(w[0] for w in name.split("_") if w).upper())
+    words = [w for w in name.split("_") if w]
+    if len(words) > 1:
+        return html.escape("".join(w[0] for w in words).upper())
+    return html.escape(name[:2].upper())
 
-def episode_of(folder):
+def display(folder):
     m = re.match(r"^SEQ_(\d+)", folder, re.I)
+    if m:
+        n = int(m.group(1))
+        if n in SPECIAL_SEQ:
+            return SPECIAL_SEQ[n]
+    return folder
+
+def episode_of(name):
+    m = re.match(r"^SEQ_(\d+)", name, re.I)
     if not m:
         return None
     n = int(m.group(1))
@@ -313,16 +333,16 @@ if (!D) {
 
 def page(title, body):
     if PASSWORD:
-        data = json.dumps(encrypt(json.dumps({"t": title, "b": body})))
+        data_js = json.dumps(encrypt(json.dumps({"t": title, "b": body})))
         inner = ""
         shell_title = "•"
     else:
-        data = "null"
+        data_js = "null"
         inner = body
         shell_title = title
     return (SHELL.replace("%%TITLE%%", shell_title)
                  .replace("%%CSS%%", CSS)
-                 .replace("%%DATA%%", data)
+                 .replace("%%DATA%%", data_js)
                  .replace("%%BODY%%", inner))
 
 def write(path, title, body):
@@ -352,6 +372,7 @@ def rail_html(items):
 shutil.rmtree("_site", ignore_errors=True)
 os.makedirs("_site")
 
+# data : nom affiché -> liste de (dossier d'origine, fichier)
 data = {}
 if os.path.isdir(ROOT):
     shutil.copytree(ROOT, f"_site/{ROOT}")
@@ -359,24 +380,29 @@ if os.path.isdir(ROOT):
         d = os.path.join(ROOT, folder)
         if not os.path.isdir(d):
             continue
-        files = sorted(
-            [f for f in os.listdir(d) if f.lower().endswith(exts)], key=natural
-        )
-        if files:
-            data[folder] = files
+        for f in os.listdir(d):
+            if f.lower().endswith(exts):
+                data.setdefault(display(folder), []).append((folder, f))
+    for k in data:
+        data[k].sort(key=lambda x: natural(x[1]))
 
 groups = {}
 specials = []
-for folder in sorted(data, key=folder_key):
-    ep = episode_of(folder)
+for name in sorted(data, key=folder_key):
+    ep = episode_of(name)
     if ep is None:
-        specials.append(folder)
+        specials.append(name)
     else:
-        groups.setdefault(ep, []).append(folder)
+        groups.setdefault(ep, []).append(name)
+specials.sort(key=special_key)
+
+def first_img(name, prefix):
+    src, f = data[name][0]
+    return f"{prefix}{ROOT}/{quote(src)}/{quote(f)}"
 
 # Pages de séquence (les stills)
-for folder, files in data.items():
-    ep = episode_of(folder)
+for name, items in data.items():
+    ep = episode_of(name)
     if ep is None:
         back = '<a class="back" href="../../">&larr; Retour</a>'
     else:
@@ -385,76 +411,73 @@ for folder, files in data.items():
             f'&larr; {html.escape(elabel(ep))}</a>'
         )
     thumbs = "".join(
-        f'<a href="{quote(f)}" data-name="{html.escape(f, quote=True)}">'
-        f'<img loading="lazy" src="{quote(f)}"><span>{html.escape(f)}</span></a>'
-        for f in files
+        f'<a href="../{quote(src)}/{quote(f)}" data-name="{html.escape(f, quote=True)}">'
+        f'<img loading="lazy" src="../{quote(src)}/{quote(f)}"><span>{html.escape(f)}</span></a>'
+        for src, f in items
     )
     body = (
         back
-        + f'<h1>{label(folder)} <small>({len(files)} stills)</small></h1>'
+        + f'<h1>{label(name)} <small>({len(items)} stills)</small></h1>'
         + f'<div class="grid">{thumbs}</div>'
         + LIGHTBOX_HTML
     )
-    write(f"_site/{ROOT}/{folder}/index.html", f"{label(folder)} – {serie}", body)
+    write(f"_site/{ROOT}/{name}/index.html", f"{label(name)} – {serie}", body)
 
 # Pages d'épisode (les séquences)
-for ep, folders in groups.items():
+for ep, names in groups.items():
     tiles = ""
-    items = []
-    for folder in folders:
-        files = data[folder]
-        tid = "t-" + html.escape(folder)
+    rail_items = []
+    for name in names:
+        tid = "t-" + html.escape(name)
         tiles += tile(
             tid,
-            f"../../{ROOT}/{quote(folder)}/",
-            f"../../{ROOT}/{quote(folder)}/{quote(files[0])}",
-            label(folder),
-            f"{len(files)} stills",
+            f"../../{ROOT}/{quote(name)}/",
+            first_img(name, "../../"),
+            label(name),
+            f"{len(data[name])} stills",
         )
-        items.append((tid, short(folder), label(folder)))
-    n_stills = sum(len(data[f]) for f in folders)
+        rail_items.append((tid, short(name), label(name)))
+    n_stills = sum(len(data[n]) for n in names)
     rng = f"séq. {RANGES[ep][0]} à {RANGES[ep][1]} · " if ep in RANGES else ""
     body = (
         '<div class="home">'
         '<a class="back" href="../../">&larr; Retour aux épisodes</a>'
         f'<h1>{html.escape(elabel(ep))} '
-        f'<small>({rng}{len(folders)} séq. · {n_stills} stills)</small></h1>'
-        f'<div class="folders">{tiles}</div></div>' + rail_html(items)
+        f'<small>({rng}{len(names)} séq. · {n_stills} stills)</small></h1>'
+        f'<div class="folders">{tiles}</div></div>' + rail_html(rail_items)
     )
     write(f"_site/episodes/{edir(ep)}/index.html", f"{elabel(ep)} – {serie}", body)
 
-# Accueil (les épisodes)
+# Accueil (les épisodes, puis les dossiers spéciaux)
 tiles = ""
-items = []
+rail_items = []
 for ep in sorted(groups, key=lambda e: (e == 0, e)):
-    folders = groups[ep]
-    first = folders[0]
-    n_stills = sum(len(data[f]) for f in folders)
+    names = groups[ep]
+    n_stills = sum(len(data[n]) for n in names)
     tid = "t-" + edir(ep)
     tiles += tile(
         tid,
         f"episodes/{edir(ep)}/",
-        f"{ROOT}/{quote(first)}/{quote(data[first][0])}",
+        first_img(names[0], ""),
         html.escape(elabel(ep)),
-        f"{len(folders)} séq. · {n_stills} stills",
+        f"{len(names)} séq. · {n_stills} stills",
     )
-    items.append((tid, f"{ep:02d}" if ep else "+", html.escape(elabel(ep))))
+    rail_items.append((tid, f"{ep:02d}" if ep else "+", html.escape(elabel(ep))))
 
-for folder in specials:
-    files = data[folder]
-    tid = "t-" + html.escape(folder)
+for name in specials:
+    tid = "t-" + html.escape(name)
     tiles += tile(
         tid,
-        f"{ROOT}/{quote(folder)}/",
-        f"{ROOT}/{quote(folder)}/{quote(files[0])}",
-        label(folder),
-        f"{len(files)} stills",
+        f"{ROOT}/{quote(name)}/",
+        first_img(name, ""),
+        label(name),
+        f"{len(data[name])} stills",
     )
-    items.append((tid, short(folder), label(folder)))
+    rail_items.append((tid, short(name), label(name)))
 
 home = (
     f'<div class="home"><h1>{serie}</h1><div class="folders">{tiles}</div></div>'
-    + rail_html(items)
+    + rail_html(rail_items)
 )
 with open("_site/index.html", "w", encoding="utf-8") as fh:
     fh.write(page(f"{serie} – Stills", home))
