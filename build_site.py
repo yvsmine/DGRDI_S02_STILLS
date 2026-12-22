@@ -102,6 +102,7 @@ a{color:#aaa;text-decoration:none}
 .back:hover{color:#fff}
 small{color:#888;font-weight:normal;font-size:14px}
 .home{padding-right:38px}
+.guidelink{display:inline-block;margin:-12px 0 20px;color:#8ab4ff;font-size:14px}
 .folders{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
 .folder{background:#1a1a1a;border-radius:8px;overflow:hidden;display:block;color:#eee}
 .folder:hover{background:#242424}
@@ -112,6 +113,20 @@ small{color:#888;font-weight:normal;font-size:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .grid a{font-size:12px;cursor:zoom-in}
 .grid img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;display:block}
+.gsearch{position:sticky;top:0;background:#111;padding:8px 0 12px;z-index:5}
+.gsearch input{width:100%;max-width:260px;box-sizing:border-box;padding:12px;font-size:16px;
+    border-radius:6px;border:1px solid #333;background:#1a1a1a;color:#eee;outline:none}
+.gsearch input:focus{border-color:#666}
+#gres{margin-top:8px;font-size:14px;color:#8ab4ff;min-height:20px}
+.epb{margin-bottom:26px}
+.epb h2{font-size:18px;margin:0 0 10px}
+.epb h2 a{color:#eee}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-width:40px;box-sizing:border-box;text-align:center;padding:7px 9px;border-radius:6px;
+    background:#2a2a2a;color:#eee;font-size:13px}
+a.chip:hover{background:#3a3a3a}
+.chip.off{background:#161616;color:#555}
+.chip.hit{outline:2px solid #2f6feb;background:#1d3a6e;color:#fff}
 #lb{display:none;position:fixed;inset:0;background:rgba(0,0,0,.95);z-index:100;
     align-items:center;justify-content:center;flex-direction:column;touch-action:pan-y}
 #lb.open{display:flex}
@@ -290,7 +305,28 @@ function initRail(){
   onScroll();
 }
 
-function initAll(){ initLb(); initRail(); }
+function initGuide(){
+  var gq = app.querySelector('#gq');
+  if (!gq) return;
+  var res = app.querySelector('#gres');
+  var chips = Array.prototype.slice.call(app.querySelectorAll('.chip'));
+  function run(){
+    chips.forEach(function(c){ c.classList.remove('hit'); });
+    var v = gq.value.replace(/[^0-9]/g, '');
+    if (v === '') { res.textContent = ''; return; }
+    var n = String(parseInt(v, 10));
+    var m = chips.filter(function(c){ return c.getAttribute('data-n') === n; });
+    if (!m.length) { res.textContent = 'Séquence ' + n + ' : aucun épisode dans la liste.'; return; }
+    m.forEach(function(c){ c.classList.add('hit'); });
+    var off = m[0].classList.contains('off');
+    res.textContent = 'Séquence ' + n + ' → ' + m[0].getAttribute('data-ep') + (off ? ' (pas encore de stills)' : '');
+    m[0].scrollIntoView({block:'center', behavior:'smooth'});
+  }
+  gq.addEventListener('input', run);
+  app.querySelector('#gf').addEventListener('submit', function(e){ e.preventDefault(); run(); });
+}
+
+function initAll(){ initLb(); initRail(); initGuide(); }
 
 function unlock(o, p){
   try { sessionStorage.setItem('sp', p); } catch(e) {}
@@ -368,6 +404,16 @@ def rail_html(items):
         f'<div id="rail" style="height:min(80vh,{len(items) * 28}px)">{spans}</div>'
         '<div id="bubble"></div>'
     )
+
+def chip(n, letter, name, eplabel):
+    lab = f"{n}{letter}"
+    ep_attr = html.escape(eplabel, quote=True)
+    if name:
+        return (
+            f'<a class="chip" data-n="{n}" data-ep="{ep_attr}" '
+            f'href="../{ROOT}/{quote(name)}/">{lab}</a>'
+        )
+    return f'<span class="chip off" data-n="{n}" data-ep="{ep_attr}">{lab}</span>'
 
 shutil.rmtree("_site", ignore_errors=True)
 os.makedirs("_site")
@@ -448,6 +494,65 @@ for ep, names in groups.items():
     )
     write(f"_site/episodes/{edir(ep)}/index.html", f"{elabel(ep)} – {serie}", body)
 
+# Guide des séquences
+seqmap = {}
+for name in data:
+    m = re.match(r"^SEQ_(\d+)([A-Z]?)$", name, re.I)
+    if m:
+        seqmap.setdefault(int(m.group(1)), []).append((name, m.group(2).upper()))
+
+guide = ""
+for ep, a, b in EPISODES:
+    el = elabel(ep)
+    chips = ""
+    for n in range(a, b + 1):
+        entries = seqmap.get(n)
+        if entries:
+            for name, letter in sorted(entries, key=lambda x: x[1]):
+                chips += chip(n, letter, name, el)
+        else:
+            chips += chip(n, "", None, el)
+    title = html.escape(el)
+    if ep in groups:
+        title = f'<a href="../episodes/{edir(ep)}/">{title}</a>'
+    guide += (
+        f'<section class="epb"><h2>{title} '
+        f'<small>séquences {a} à {b}</small></h2>'
+        f'<div class="chips">{chips}</div></section>'
+    )
+
+others = ""
+for n in sorted(seqmap):
+    for name, letter in sorted(seqmap[n], key=lambda x: x[1]):
+        if episode_of(name) == 0:
+            others += chip(n, letter, name, elabel(0))
+if others:
+    guide += (
+        '<section class="epb"><h2>AUTRES SÉQUENCES</h2>'
+        f'<div class="chips">{others}</div></section>'
+    )
+
+if specials:
+    sp = ""
+    rev = {v: k for k, v in SPECIAL_SEQ.items()}
+    for name in specials:
+        dn = rev.get(name, "")
+        sp += (
+            f'<a class="chip" data-n="{dn}" data-ep="{label(name)}" '
+            f'href="../{ROOT}/{quote(name)}/">{label(name)}</a>'
+        )
+    guide += f'<section class="epb"><h2>DOSSIERS SPÉCIAUX</h2><div class="chips">{sp}</div></section>'
+
+guide_body = (
+    '<a class="back" href="../">&larr; Retour aux épisodes</a>'
+    '<h1>Guide des séquences</h1>'
+    '<div class="gsearch"><form id="gf">'
+    '<input id="gq" type="text" inputmode="numeric" placeholder="n° de séquence" autocomplete="off">'
+    '</form><div id="gres"></div></div>'
+    + guide
+)
+write("_site/guide/index.html", f"Guide – {serie}", guide_body)
+
 # Accueil (les épisodes, puis les dossiers spéciaux)
 tiles = ""
 rail_items = []
@@ -462,22 +567,4 @@ for ep in sorted(groups, key=lambda e: (e == 0, e)):
         html.escape(elabel(ep)),
         f"{len(names)} séq. · {n_stills} stills",
     )
-    rail_items.append((tid, f"{ep:02d}" if ep else "+", html.escape(elabel(ep))))
-
-for name in specials:
-    tid = "t-" + html.escape(name)
-    tiles += tile(
-        tid,
-        f"{ROOT}/{quote(name)}/",
-        first_img(name, ""),
-        label(name),
-        f"{len(data[name])} stills",
-    )
-    rail_items.append((tid, short(name), label(name)))
-
-home = (
-    f'<div class="home"><h1>{serie}</h1><div class="folders">{tiles}</div></div>'
-    + rail_html(rail_items)
-)
-with open("_site/index.html", "w", encoding="utf-8") as fh:
-    fh.write(page(f"{serie} – Stills", home))
+    rail_items.append((tid,
