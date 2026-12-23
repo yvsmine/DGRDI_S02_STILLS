@@ -567,4 +567,24 @@ for ep in sorted(groups, key=lambda e: (e == 0, e)):
         html.escape(elabel(ep)),
         f"{len(names)} séq. · {n_stills} stills",
     )
-    rail_items.append((tid,
+    rail_items.append((tid, f"{ep:02d}" if ep else "+", html.escape(elabel(ep))))
+
+for name in specials:
+    tid = "t-" + html.escape(name)
+    tiles += tile(
+        tid,
+        f"{ROOT}/{quote(name)}/",
+        first_img(name, ""),
+        label(name),
+        f"{len(data[name])} stills",
+    )
+    rail_items.append((tid, short(name), label(name)))
+
+home = (
+    f'<div class="home"><h1>{serie}</h1>'
+    '<a class="guidelink" href="guide/">Guide des séquences &rarr;</a>'
+    f'<div class="folders">{tiles}</div></div>'
+    + rail_html(rail_items)
+)
+with open("_site/index.html", "w", encoding="utf-8") as fh:
+    fh.write(page(f"{serie} – Stills", home))
